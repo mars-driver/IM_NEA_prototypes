@@ -29,3 +29,49 @@ def add_user(username, email, hashed_password, salt):
               (username, email, hashed_password, salt))
     con.commit()
     con.close()
+
+def get_friends(username):
+    con = sqlite3.connect("C:\\Users\miran\PycharmProjects\IM_NEA_prototypes\database\database.db")
+    c = con.cursor()
+    friends_list = []
+    c.execute("SELECT username_2 FROM friends WHERE username_1 = ?;", (username,))
+    for friend in c.fetchall():
+        friends_list.append(friend[0])
+    c.execute("SELECT username_1 FROM friends WHERE username_2 = ?;", (username,))
+    for friend in c.fetchall():
+        friends_list.append(friend[0])
+    con.close()
+    return friends_list
+
+def get_messages(username_a, username_b):
+    con = sqlite3.connect("C:\\Users\miran\PycharmProjects\IM_NEA_prototypes\database\database.db")
+    c = con.cursor()
+    messages_list = []
+    c.execute(
+        "SELECT * FROM message WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?);",
+        (username_a, username_b, username_b, username_a))
+    for message in c.fetchall():
+        message_dict = {
+            "sender": message[1],
+            "recipient": message[2],
+            "content": message[3],
+            "time_sent": message[4]
+        }
+        messages_list.append(message_dict)
+
+
+    con.close()
+    print("[db calls]", messages_list)
+    return messages_list
+
+def add_message(message_dict):
+    sender = message_dict["sender"]
+    recipient = message_dict["recipient"]
+    message = message_dict["content"]
+    time_sent = message_dict["time_sent"]
+    con = sqlite3.connect("C:\\Users\miran\PycharmProjects\IM_NEA_prototypes\database\database.db")
+    c = con.cursor()
+    c.execute("INSERT INTO message (sender, recipient, message, time_sent) VALUES (?, ?, ?, ?);",
+              (sender, recipient, message, time_sent))
+    con.commit()
+    con.close()

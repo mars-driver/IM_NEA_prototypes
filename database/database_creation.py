@@ -19,10 +19,34 @@ if __name__ == "__main__":
     )"""
     cursor.execute(create_account)
 
+    # FRIENDS TABLE
+    create_friends = """
+    CREATE TABLE IF NOT EXISTS friends(
+    username_1 TEXT,
+    username_2 TEXT,
+    messages BLOB,
+    PRIMARY KEY (username_1, username_2),
+    FOREIGN KEY (username_1) REFERENCES account (username),
+    FOREIGN KEY (username_2) REFERENCES account (username)
+    )"""
+    cursor.execute(create_friends)
+
+    # MESSAGE TABLE
+    create_message = """
+    CREATE TABLE IF NOT EXISTS message(
+    message_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender TEXT,
+    recipient TEXT,
+    message TEXT,
+    time_sent TEXT,
+    FOREIGN KEY (sender) REFERENCES account (username),
+    FOREIGN KEY (recipient) REFERENCES account (username)
+    )"""
+    cursor.execute(create_message)
+
     # close connection
     connection.commit()
     connection.close()
-
 
     # fill database (test data)
 
@@ -38,7 +62,14 @@ if __name__ == "__main__":
                                "eff83ac16979a3737bc1d0501a9b6a73", False),
         ("admin", "", "", "", False) # added for testing
     ]
+
+    add_friends = [
+        ("marsjdriver", "existinguser1"),
+        ("existinguser1", "janeSmith123")
+    ]
+
     c.executemany("INSERT INTO account (username, email, hashed_password, salt, locked) VALUES(?, ?, ?, ?, ?)", add_accounts)
+    c.executemany("INSERT INTO friends (username_1, username_2) VALUES(?, ?)", add_friends)
 
     con.commit()
     con.close()
