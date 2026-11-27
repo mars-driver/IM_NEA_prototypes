@@ -6,11 +6,14 @@ import server_encryption
 from database import database_calls
 
 class Client:
-    def __init__(self):
+    def __init__(self, new_socket):
+        self.__socket = new_socket
         self.__encryption_cipher = None
         self.__name = None
         self.__current_room_id = None
 
+    def get_socket(self):
+        return self.__socket
     def get_encryption_cipher(self):
         return self.__encryption_cipher
     def get_name(self):
@@ -110,7 +113,7 @@ class ChatServer:
         print(f"Connected with {str(address)}")
         print("Registering client...")
 
-        client_object = Client()
+        client_object = Client(client_socket)
         self.add_client(client_socket, client_object)
         self.add_to_selector("both", client_socket, self.receive_message)
 
@@ -133,8 +136,7 @@ class ChatServer:
 
     def receive_message(self, client_socket):
         client_object = self.get_clients()[client_socket]
-        client_encryption_cipher = client_object.get_encryption_cipher()
-        message_dict = receive_and_decrypt(client_socket, client_encryption_cipher)
+        message_dict = receive_and_decrypt(client_object)
         message_type = message_dict["message_type"]
 
         if message_type == "-SIGN-UP-":
@@ -150,7 +152,7 @@ class ChatServer:
             else:
                 response_dict = {"outcome": "-ERROR-"}
             message_bytes = message_to_bytes("-SIGN-UP-RESULT-", response_dict)
-            encrypt_and_send(client_socket, message_bytes, client_encryption_cipher)
+            encrypt_and_send(client_object, message_bytes)
 
         elif message_type == "-LOG-IN-":
             username = message_dict["username"]
@@ -160,8 +162,8 @@ class ChatServer:
                 print("locked:", user_dict["locked"])
                 if not user_dict["locked"]:
                     response_bytes = message_to_bytes("-SALT-", {"salt": user_dict["salt"]})
-                    encrypt_and_send(client_socket, response_bytes, client_encryption_cipher)
-                    response_dict = receive_and_decrypt(client_socket, client_encryption_cipher)
+                    encrypt_and_send(client_object, response_bytes)
+                    response_dict = receive_and_decrypt(client_object)
                     assert response_dict["message_type"] == "-HASHED-PASSWORD-"
                     hashed_password = response_dict["hashed_password"]
                     if hashed_password == user_dict["hashed_password"]:
@@ -171,13 +173,13 @@ class ChatServer:
                     else:
                         result = "-FAILURE-"
                     result_bytes = message_to_bytes("-RESULT-", {"result": result})
-                    encrypt_and_send(client_socket, result_bytes, client_encryption_cipher)
+                    encrypt_and_send(client_object, result_bytes)
                 else:
                     result_bytes = message_to_bytes("-ERROR-", {"outcome": "-LOCKED-"})
-                    encrypt_and_send(client_socket, result_bytes, client_encryption_cipher)
+                    encrypt_and_send(client_object, result_bytes)
             else:
                 result_bytes = message_to_bytes("-ERROR-", {"outcome": "-NOT-FOUND-"})
-                encrypt_and_send(client_socket, result_bytes, client_encryption_cipher)
+                encrypt_and_send(client_object, result_bytes)
 
         elif message_type == "-DM-":
             message_dict["sender"] = client_object.get_name()
@@ -223,7 +225,7 @@ class ChatServer:
             room_id = client_object.get_current_room_id()
             room_dict = self.get_room_details(room_id)
             message_bytes = message_to_bytes("-ROOM-DETAILS-", {"room_dict": room_dict})
-            encrypt_and_send(client_socket, message_bytes, client_encryption_cipher)
+            encrypt_and_send(client_object, message_bytes)
 
         elif message_type == "-GET-CHATROOMS-":
             chatrooms_list = []
@@ -232,13 +234,13 @@ class ChatServer:
                 room_dict = self.get_room_details(room_id)
                 chatrooms_list.append(room_dict)
             message_bytes = message_to_bytes("-CHATROOMS-", {"chatrooms": chatrooms_list})
-            encrypt_and_send(client_socket, message_bytes, client_encryption_cipher)
+            encrypt_and_send(client_object, message_bytes)
 
         elif message_type == "-GET-FRIENDS-":
             current_user = client_object.get_name()
             friends_list = database_calls.get_friends(current_user)
             message_bytes = message_to_bytes("-FRIENDS-", {"friends_list": friends_list})
-            encrypt_and_send(client_socket, message_bytes, client_encryption_cipher)
+            encrypt_and_send(client_object, message_bytes)
 
         elif message_type == "-GET-MESSAGES-":
             current_user = client_object.get_name()
@@ -246,8 +248,8 @@ class ChatServer:
             messages = database_calls.get_messages(current_user, recipient)
             print("messages:", messages)
             message_bytes = message_to_bytes("-MESSAGES-", {"messages": messages})
-            print("len bytes:", len(message_bytes))
-            encrypt_and_send(client_socket, message_bytes, client_encryption_cipher)
+            print("len bytes:", len(message_bytes)) # TODO
+            encrypt_and_send(client_object, message_bytes)
 
         else:
             print("other message")
@@ -271,8 +273,7 @@ class ChatServer:
             for client_socket in members:
                 if client_socket is not current_client_socket:
                     client_object = self.get_clients()[client_socket]
-                    encryption_cipher = client_object.get_encryption_cipher()
-                    encrypt_and_send(client_socket, message_bytes, encryption_cipher)
+                    encrypt_and_send(client_object, message_bytes)
 
     def run(self):
         self.init_server()
@@ -307,20 +308,24 @@ def message_to_bytes(message_type, values_dict):
     message_bytes = cbor2.dumps(message_dict)
     return message_bytes
 
-def encrypt_and_send(client_socket, message_bytes, encryption_cipher): # todo change to take client object?
+def encrypt_and_send(client_object, message_bytes):
     """
     Encrypts the given message with the given cipher
     and sends it across the given socket
     """
+    client_socket = client_object.get_socket()
+    encryption_cipher = client_object.get_encryption_cipher()
     encrypted_message = server_encryption.encrypt_message(message_bytes, encryption_cipher)
     client_socket.send(encrypted_message)
 
-def receive_and_decrypt(client_socket, encryption_cipher): # todo same as above
+def receive_and_decrypt(client_object):
     """
     Receives a new message from the given socket
     and decrypts it with the given cipher
     Returns the decrypted message dictionary
     """
+    client_socket = client_object.get_socket()
+    encryption_cipher = client_object.get_encryption_cipher()
     encrypted_message = client_socket.recv(1024)
     message_bytes = server_encryption.decrypt_message(encrypted_message, encryption_cipher)
     message_dict = cbor2.loads(message_bytes)
