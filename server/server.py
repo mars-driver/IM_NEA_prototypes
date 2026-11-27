@@ -112,14 +112,13 @@ class ChatServer:
         client_socket, address = server_socket.accept()
         print(f"Connected with {str(address)}")
         print("Registering client...")
-
         client_object = Client(client_socket)
         self.add_client(client_socket, client_object)
         self.add_to_selector("both", client_socket, self.receive_message)
 
         # exchanging of keys
-        key_bytes = client_socket.recv(1024)
-        key_dict = cbor2.loads(key_bytes)
+        with client_socket.makefile("rb") as f:
+            key_dict = cbor2.load(f)
         assert key_dict["message_type"] == "-KEY-"
         client_public_key_string = key_dict["client_public_key_string"]
         client_public_key = server_encryption.string_to_key(client_public_key_string)
@@ -158,8 +157,6 @@ class ChatServer:
             username = message_dict["username"]
             if database_calls.username_in_db(username):
                 user_dict = database_calls.get_user(username)
-                print("user:", user_dict)
-                print("locked:", user_dict["locked"])
                 if not user_dict["locked"]:
                     response_bytes = message_to_bytes("-SALT-", {"salt": user_dict["salt"]})
                     encrypt_and_send(client_object, response_bytes)
@@ -184,7 +181,6 @@ class ChatServer:
         elif message_type == "-DM-":
             message_dict["sender"] = client_object.get_name()
             message_dict["time_sent"] = time.time()
-            print(message_dict)
             database_calls.add_message(message_dict)
 
         elif message_type == "-TEXT-":
@@ -246,9 +242,7 @@ class ChatServer:
             current_user = client_object.get_name()
             recipient = message_dict["recipient"]
             messages = database_calls.get_messages(current_user, recipient)
-            print("messages:", messages)
             message_bytes = message_to_bytes("-MESSAGES-", {"messages": messages})
-            print("len bytes:", len(message_bytes)) # TODO
             encrypt_and_send(client_object, message_bytes)
 
         else:
@@ -316,7 +310,8 @@ def encrypt_and_send(client_object, message_bytes):
     client_socket = client_object.get_socket()
     encryption_cipher = client_object.get_encryption_cipher()
     encrypted_message = server_encryption.encrypt_message(message_bytes, encryption_cipher)
-    client_socket.send(encrypted_message)
+    with client_socket.makefile("wb") as f:
+        cbor2.dump(encrypted_message, f)
 
 def receive_and_decrypt(client_object):
     """
@@ -326,7 +321,8 @@ def receive_and_decrypt(client_object):
     """
     client_socket = client_object.get_socket()
     encryption_cipher = client_object.get_encryption_cipher()
-    encrypted_message = client_socket.recv(1024)
+    with client_socket.makefile("rb") as f:
+        encrypted_message = cbor2.load(f)
     message_bytes = server_encryption.decrypt_message(encrypted_message, encryption_cipher)
     message_dict = cbor2.loads(message_bytes)
     return message_dict
