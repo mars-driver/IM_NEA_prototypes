@@ -1,11 +1,9 @@
 import socket
 import selectors
 import cbor2
-import server_encryption
 
 class Client:
     def __init__(self):
-        self.encryption_cipher = None
         self.name = None
 
 class ChatServer:
@@ -18,6 +16,9 @@ class ChatServer:
         self.write_selector = selectors.DefaultSelector()
 
     def init_server(self):
+        """
+        sets up the initial server information
+        """
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.socket.bind((self.host, self.port))
         self.socket.listen()
@@ -25,6 +26,9 @@ class ChatServer:
         self.read_selector.register(self.socket, selectors.EVENT_READ, self.accept_connection)
 
     def accept_connection(self, server_socket):
+        """
+        initialises a connection with a new client
+        """
         client_socket, address = server_socket.accept()
         print(f"Connected with {str(address)}")
         print("Registering client...")
@@ -34,28 +38,11 @@ class ChatServer:
         self.read_selector.register(client_socket, selectors.EVENT_READ, self.receive_message)
         self.write_selector.register(client_socket, selectors.EVENT_WRITE)
 
-        # exchanging of keys
-        message_bytes = message_to_bytes("-KEY-", {})
-        client_socket.send(message_bytes)
-        key_bytes = client_socket.recv(1024)
-        key_dict = cbor2.loads(key_bytes)
-        assert key_dict["message_type"] == "-KEY-"
-        client_public_key_string = key_dict["client_public_key_string"]
-        client_public_key = server_encryption.string_to_key(client_public_key_string)
-        server_private_key, server_public_key, signature = server_encryption.initial_connection(client_public_key)
-        message_bytes = message_to_bytes("-SERVER-KEYS-", {
-            "server_public_key_string": server_encryption.key_to_string(server_public_key),
-            "signature": signature
-        })
-        client_socket.send(message_bytes)
-        encryption_cipher = server_encryption.generate_cipher(server_private_key, client_public_key)
-        client_object.encryption_cipher = encryption_cipher
-        print("Encryption key established.")
-
         # acquiring client name
         message_bytes = message_to_bytes("-NAME-", {})
-        encrypt_and_send(client_socket, message_bytes, encryption_cipher)
-        name_dict = receive_and_decrypt(client_socket, client_object.encryption_cipher)
+        client_socket.send(message_bytes)
+        name_bytes = client_socket.recv(1024)
+        name_dict = cbor2.loads(name_bytes)
         assert name_dict["message_type"] == "-NAME-"
         name = name_dict["name"]
         client_object.name = name
@@ -65,7 +52,11 @@ class ChatServer:
 
 
     def receive_message(self, client_socket):
-        message_dict = receive_and_decrypt(client_socket, self.clients[client_socket].encryption_cipher)
+        """
+        handles receiving incoming messages from clients and broadcasting to all other clients
+        """
+        message_bytes = client_socket.recv(1024)
+        message_dict = cbor2.loads(message_bytes)
         if message_dict["message_type"] == "-TEXT-":
             self.broadcast(client_socket, cbor2.dumps(message_dict))
         else:
@@ -73,15 +64,20 @@ class ChatServer:
 
 
     def broadcast(self, client_socket, message_bytes):
+        """
+        sends a message to every connected client other than the current one
+        """
         if len(self.clients) > 0:
             for key, _ in self.write_selector.select(0):
                 current_socket = key.fileobj
                 if current_socket is not client_socket:
-                    encryption_cipher = self.clients[current_socket].encryption_cipher
-                    encrypt_and_send(current_socket, message_bytes, encryption_cipher)
+                    current_socket.send(message_bytes)
             print("broadcast:", message_bytes)
 
     def run(self):
+        """
+        runs the server
+        """
         self.init_server()
         print("Running server...")
         while True:
@@ -109,26 +105,10 @@ def message_to_bytes(message_type, values_dict):
     message_bytes = cbor2.dumps(message_dict)
     return message_bytes
 
-def encrypt_and_send(client_socket, message_bytes, encryption_cipher):
-    """
-    Encrypts the given message with the given cipher
-    and sends it across the given socket
-    """
-    encrypted_message = server_encryption.encrypt_message(message_bytes, encryption_cipher)
-    client_socket.send(encrypted_message)
-
-def receive_and_decrypt(client_socket, encryption_cipher):
-    """
-    Receives a new message from the given socket
-    and decrypts it with the given cipher
-    Returns the decrypted message dictionary
-    """
-    encrypted_message = client_socket.recv(1024)
-    message_bytes = server_encryption.decrypt_message(encrypted_message, encryption_cipher)
-    message_dict = cbor2.loads(message_bytes)
-    return message_dict
-
 def get_server_address():
+    """
+    returns the address which the server is currently running on
+    """
     hostname = socket.gethostname()
     ip = socket.gethostbyname(hostname)
     return ip
