@@ -1,6 +1,7 @@
 import socket
 import selectors
 import cbor2
+from database import database_calls
 
 class Client:
     def __init__(self):
@@ -38,17 +39,62 @@ class ChatServer:
         self.read_selector.register(client_socket, selectors.EVENT_READ, self.receive_message)
         self.write_selector.register(client_socket, selectors.EVENT_WRITE)
 
-        # acquiring client name
-        message_bytes = message_to_bytes("-NAME-", {})
-        client_socket.send(message_bytes)
-        name_bytes = client_socket.recv(1024)
-        name_dict = cbor2.loads(name_bytes)
-        assert name_dict["message_type"] == "-NAME-"
-        name = name_dict["name"]
-        client_object.name = name
-        print("name of the client is " + name)
-        message_bytes = message_to_bytes("-JOIN-", {"user": name})
-        self.broadcast(client_socket, message_bytes)
+        while client_object.name is None:
+            try:
+                initial_message = client_socket.recv(1024)
+                message_dict = cbor2.loads(initial_message)
+            except cbor2.CBORDecodeEOF:
+                print("socket error")
+                self.read_selector.unregister(client_socket)
+                self.write_selector.unregister(client_socket)
+                self.clients.pop(client_socket)
+                client_socket.close()
+                break
+
+            if message_dict["message_type"] == "-SIGNUP-":
+                username = message_dict["username"]
+                email = message_dict["email"]
+                hashed_password = message_dict["hashed_password"]
+                salt = message_dict["salt"]
+                if database_calls.username_in_db(username):
+                    result = {"success": False, "message": "Username already exists."}
+                else:
+                    database_calls.add_user(username, email, hashed_password, salt)
+                    result = {"success": True}
+                    client_object.name = username
+                    message_bytes = message_to_bytes("-JOIN-", {"user": username})
+                    self.broadcast(client_socket, message_bytes)
+                    print("Client signed up with username", username)
+
+            elif message_dict["message_type"] == "-LOGIN-":
+                username = message_dict["username"]
+                if database_calls.username_in_db(username):
+                    user_dict = database_calls.get_user(username)
+                    if not user_dict["locked"]:
+                        salt = user_dict["salt"]
+                        message_bytes = message_to_bytes("-SALT-", {"salt": salt})
+                        client_socket.send(message_bytes)
+                        message_bytes = client_socket.recv(1024)
+                        message_dict = cbor2.loads(message_bytes)
+                        hashed_password = message_dict["hashed_password"]
+                        if user_dict["hashed_password"] == hashed_password:
+                            result = {"success": True}
+                            client_object.name = username
+                            message_bytes = message_to_bytes("-JOIN-", {"user": username})
+                            self.broadcast(client_socket, message_bytes)
+                            print("Client logged in with username", username)
+                        else:
+                            result = {"success": False, "message": "Password incorrect"}
+                    else:
+                        result = {"success": False, "message": "Account locked."}
+                else:
+                    result = {"success": False, "message": "User does not exist."}
+
+            else:
+                raise Exception("Invalid type")
+
+            message_bytes = message_to_bytes("-RESULT-", result)
+            client_socket.send(message_bytes)
 
 
     def receive_message(self, client_socket):
@@ -58,9 +104,11 @@ class ChatServer:
         message_bytes = client_socket.recv(1024)
         message_dict = cbor2.loads(message_bytes)
         if message_dict["message_type"] == "-TEXT-":
+            message_dict["sender"] = self.clients[client_socket].name
             self.broadcast(client_socket, cbor2.dumps(message_dict))
         else:
             print("other message")
+            print(message_dict)
 
 
     def broadcast(self, client_socket, message_bytes):
@@ -86,7 +134,8 @@ class ChatServer:
                 try:
                     callback(socket)
                 except:
-                    name = self.clients[socket].name
+                    client_object = self.clients[socket]
+                    name = client_object.name
                     print("socket error", name)
                     self.read_selector.unregister(socket)
                     self.write_selector.unregister(socket)
