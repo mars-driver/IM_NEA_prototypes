@@ -8,7 +8,6 @@ class ChatClient:
         self.host = host
         self.port = port
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.name = None
 
     def input_and_send_loop(self):
         """
