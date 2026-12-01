@@ -84,7 +84,7 @@ class ChatServer:
                             self.broadcast(client_socket, message_bytes)
                             print("Client logged in with username", username)
                         else:
-                            result = {"success": False, "message": "Password incorrect"}
+                            result = {"success": False, "message": "Password incorrect."}
                     else:
                         result = {"success": False, "message": "Account locked."}
                 else:
