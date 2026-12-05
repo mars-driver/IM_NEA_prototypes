@@ -143,8 +143,9 @@ class ChatServer:
             if not database_calls.username_in_db(username):
                 email_address = message_dict["email"]
                 hashed_password = message_dict["hashed_password"]
+                double_hashed_password = server_encryption.hash_again(hashed_password)
                 salt = message_dict["salt"]
-                database_calls.add_user(username, email_address, hashed_password, salt)
+                database_calls.add_user(username, email_address, double_hashed_password, salt)
                 response_dict = {"outcome": "-SUCCESS-"}
                 client_object.set_name(username)
                 print("Client signed up with username", username)
@@ -163,7 +164,8 @@ class ChatServer:
                     response_dict = receive_and_decrypt(client_object)
                     assert response_dict["message_type"] == "-HASHED-PASSWORD-"
                     hashed_password = response_dict["hashed_password"]
-                    if hashed_password == user_dict["hashed_password"]:
+                    double_hashed_password = server_encryption.hash_again(hashed_password)
+                    if double_hashed_password == user_dict["double_hashed_password"]:
                         result = "-SUCCESS-"
                         client_object.set_name(username)
                         print("Client logged in with username", username)

@@ -81,3 +81,6 @@ def string_to_key(key_string):
     A function to convert a string into a VerifyingKey object
     """
     return ecdsa.VerifyingKey.from_string(key_string, curve=CURVE)
+
+def hash_again(hashed_password):
+    return str(sha256(hashed_password.encode()).hexdigest())
